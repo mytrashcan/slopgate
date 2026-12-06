@@ -288,6 +288,73 @@ def review_observation(days: int) -> dict:
                      "결함 분류(리뷰가 잡은 결함 vs 게이트가 잡은 결함)는 판단이 필요해 자동화하지 않았다.")
 
 
+def review_findings(days: int) -> dict:
+    """리뷰가 **실제로 지적한 결함 수**를 심각도별로 센다.
+
+    `review_observation`은 '근거를 봤다'만 본다. 이 함수는 그 리뷰가 무엇을 찾아냈는지를 본다 —
+    4단계 조건 ②(리뷰가 잡는 결함 < 게이트가 잡는 결함)의 앞쪽 항이다.
+
+    판정은 리뷰 본문의 `[P1]`/`[P2]`/`[P3]` 표기다. 이 표기는 slopgate의 PR 규칙이 만든
+    우선순위 체계이므로 **리뷰어가 이미 아니라도 게이트도 같은 축으로 셀 수 있다** — 그래서
+    '분류가 판단'이 아니라 '표기 집계'가 된다. 표기가 없는 결함(서술형)은 세지 않는다:
+    못 세는 것이지 0인 것이 아니다.
+    """
+    SEV = re.compile(r"\[(P[0-3])\]")
+    repos = local_repos()
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    per_repo, missing = [], []
+    totals: dict[str, int] = {}
+    for repo in repos:
+        code, ns = sh(["gh", "repo", "view", "--json", "nameWithOwner",
+                       "--jq", ".nameWithOwner"], cwd=repo)
+        if code != 0 or not ns:
+            missing.append(repo.name)
+            continue
+        code, pjs = sh(["gh", "pr", "list", "--state", "merged", "--limit", "60",
+                        "--json", "number,mergedAt"], cwd=repo, timeout=180)
+        if code != 0:
+            missing.append(repo.name)
+            continue
+        try:
+            prs = [p for p in json.loads(pjs) if (p.get("mergedAt") or "")[:10] >= since]
+        except json.JSONDecodeError:
+            missing.append(repo.name)
+            continue
+        sev: dict[str, int] = {}
+        for pr in prs:
+            c, body = sh(["gh", "api", f"repos/{ns}/pulls/{pr['number']}/reviews",
+                          "--jq", ".[] | select(.body|test(\"Reviewed by Hermes\")) | .body"],
+                         timeout=90)
+            if c != 0 or not body.strip():
+                continue
+            for s in SEV.findall(body):
+                sev[s] = sev.get(s, 0) + 1
+        if sev:
+            per_repo.append(dict(repo=repo.name, **dict(sorted(sev.items()))))
+            for k, v in sev.items():
+                totals[k] = totals.get(k, 0) + v
+    return dict(status="측정" if per_repo else "측정 불가", days=days,
+                by_severity=dict(sorted(totals.items())),
+                total=sum(totals.values()),
+                repositories=len(per_repo), per_repo=per_repo, skipped=missing,
+                note="리뷰 본문의 `[Pn]` 표기 집계. 표기 없는 서술형 결함은 세지 않는다(0이 아니라 미집계).")
+
+
+def compare_findings(gate_runs: int, gate_errors: int, review_findings: int) -> str:
+    """리뷰 결함 수와 게이트 적발 수를 비교할 수 있는지 판정한다.
+
+    창을 맞추지 않고 비교하면 **'게이트가 못 잡는다'는 잘못된 결론**이 나온다 — 게이트 이력은
+    하루 1회 크론이라 며칠 치뿐인데 리뷰 집계는 개월 단위다(실측: 이력 1회 vs 리뷰 62건).
+    하루 1회 크론 기준 7회(1주)를 최소 창으로 둔다.
+    """
+    if gate_runs < 7:
+        return (f"**비교 불가**: 게이트 이력이 {gate_runs}회뿐이다(하루 1회). "
+                f"7회 이상 쌓여야 리뷰(개월 단위 집계)와 같은 기간이 된다. "
+                f"지금 게이트 오류 {gate_errors}건 vs 리뷰 {review_findings}건을 비교하면 "
+                f"'게이트가 못 잡는다'는 잘못된 결론이 나온다 — 창이 다르다.")
+    return f"같은 기간 비교: 게이트 오류 {gate_errors}건 vs 리뷰 {review_findings}건"
+
+
 # ---------------------------------------------------------------- 5·6. 참조 값
 def reference_metrics() -> dict:
     """인덱스 비용(SKL020)과 오탐률의 현재 상태."""
@@ -324,6 +391,8 @@ def main() -> int:
                rework=rework_rate(args.days),
                review=dict(status="생략", reason="--skip-github") if args.skip_github
                else review_observation(args.days),
+               review_findings=dict(status="생략", reason="--skip-github") if args.skip_github
+               else review_findings(args.days),
                reference=reference_metrics())
 
     if args.json:
@@ -395,6 +464,24 @@ def main() -> int:
             print("  - 판정: 인용은 하지만 **재포맷**한다 — 원문 표기 검사만 두면 0%로 오독된다")
     else:
         print(f"- {rv['status']} — {rv.get('reason')}")
+
+    print("\n## 4b. 리뷰가 잡은 결함 (심각도별)")
+    rf = rep["review_findings"]
+    if rf["status"] == "측정":
+        sev = rf["by_severity"]
+        print(f"- 총 {rf['total']}건 · " + " · ".join(f"{k} {v}" for k, v in sev.items())
+              + f" ({rf['repositories']}개 레포)")
+        for x in rf["per_repo"]:
+            parts = " ".join(f"{k}={v}" for k, v in x.items() if k.startswith("P"))
+            print(f"  - {x['repo']:<24} {parts}")
+        print("  - 4단계 조건 ②의 '리뷰가 잡는 결함' 항. 게이트가 잡는 결함과 비교하려면 "
+              "게이트 적발(## 2)과 같은 기간으로 맞춰라.")
+        g = rep["gate_history"]
+        if g.get("status") == "측정":
+            gate_err = sum((g.get("errors_by_id") or {}).values())
+            print(f"  - {compare_findings(g.get('runs', 0), gate_err, rf['total'])}")
+    else:
+        print(f"- {rf['status']} — {rf.get('reason', '대상 레포 없음')}")
 
     print("\n## 5·6. 인덱스 비용 / 오탐률")
     ref = rep["reference"]

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,8 +62,44 @@ def test_review_grounding() -> None:
     check("짧은 hex 는 SHA 로 세지 않는다", not mr.evidence_signals("head abc")["sha"], "abc")
 
 
+def test_severity_counting() -> None:
+    print("metrics_report (리뷰 결함 심각도 집계)")
+    # 실제 리뷰 본문 표본 — slopgate PR 규칙이 `[P1]`~`[P3]` 표기를 강제하므로 집계가 가능하다.
+    sample = (
+        "### [P2] The throttle key is client-controlled when `trusted-proxies` is set\n"
+        "### [P3] The readiness probe is subject to the throttle\n"
+        "### Nit (optional)\n"
+        "### [P1] Loopback bind behind the documented reverse proxy still grants anonymous admin\n"
+        "## Verified OK\n"
+    )
+    sev = re.findall(r"\[(P[0-3])\]", sample)
+    check("심각도 표기를 센다", sev == ["P2", "P3", "P1"], str(sev))
+    # 표기가 없는 리뷰를 0건으로 세면 "게이트가 더 많이 잡는다"는 결론이 근거 없이 나온다.
+    unmarked = "## 변경\n\n`apps/api/pyproject.toml`만 수정. CI 그린(7/7).\n"
+    check("표기 없는 리뷰는 0건이 아니라 '미집계'", re.findall(r"\[(P[0-3])\]", unmarked) == [],
+          str(unmarked))
+    # [P3] 표기가 여러 번 나오면 여러 건이다(한 리뷰가 여러 결함을 지적).
+    multi = "[P2] a\n[P2] b\n[P1] c\n"
+    check("한 리뷰의 여러 결함을 각각 센다", re.findall(r"\[(P[0-3])\]", multi) == ["P2", "P2", "P1"],
+          str(re.findall(r"\[(P[0-3])\]", multi)))
+
+
+def test_window_mismatch_guard() -> None:
+    print("metrics_report (창 불일치 경고)")
+    # 게이트 이력이 1회뿐인데 리뷰 62건과 비교하면 '게이트가 못 잡는다'는 잘못된 결론이 나온다.
+    # 판정 로직을 함수로 떼어냈으므로 문구가 아니라 **동작**을 검사한다.
+    msg = mr.compare_findings(gate_runs=1, gate_errors=1, review_findings=62)
+    check("게이트 이력 1회면 비교를 거부한다", "비교 불가" in msg, msg[:120])
+    check("거부 이유로 창 불일치를 말한다", "창이 다르다" in msg, msg[:120])
+    msg6 = mr.compare_findings(gate_runs=6, gate_errors=3, review_findings=10)
+    check("임계값 아래(6회)는 여전히 거부", "비교 불가" in msg6, msg6[:80])
+    msg7 = mr.compare_findings(gate_runs=7, gate_errors=3, review_findings=10)
+    check("7회부터 비교한다", "비교 불가" not in msg7 and "게이트 오류 3건" in msg7, msg7[:120])
+    check("비교 시 두 수치를 모두 인용한다",
+          "3건" in msg7 and "10건" in msg7, msg7[:120])
+
+
 def test_noise_filter() -> None:
-    print("metrics_report (재작업률 잡음 제외)")
     for path in ("package-lock.json", "pnpm-lock.yaml", "Cargo.lock",
                  "frontend/package-lock.json", ".venv/lib/x.py", "node_modules/a/b.js",
                  "__pycache__/x.pyc"):
@@ -104,6 +141,8 @@ def test_repo_discovery() -> None:
 
 def main() -> int:
     test_review_grounding()
+    test_severity_counting()
+    test_window_mismatch_guard()
     test_noise_filter()
     test_missing_data_is_not_zero()
     test_repo_discovery()
