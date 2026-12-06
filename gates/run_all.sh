@@ -30,6 +30,7 @@ for r in "${repos_raw[@]+"${repos_raw[@]}"}"; do
 done
 cd "$(dirname "$0")/.."
 PY="${PYTHON:-/usr/local/bin/python3}"
+SKILLS_DIR="${SLOPGATE_SKILLS_DIR:-$HOME/.hermes/skills}"
 if [ ${#missing[@]} -gt 0 ]; then
   # 없는 경로를 조용히 빼면 '검사 0파일 · 위반 0건'이 통과로 보고된다.
   echo "[E] run_all: --repos 경로가 디렉터리가 아니다: ${missing[*]}" >&2
@@ -47,7 +48,9 @@ run() {
 }
 
 run "skill_lint"    "$PY" gates/skill_lint.py
-run "memory_budget" "$PY" gates/memory_budget.py
+# MEM005 는 메모리가 이름으로 지시하는 스킬이 아카이브에 있으면 실패한다. skill_lint 의 SKL004 는
+# 스킬 본문의 참조만 보므로, 매 턴 주입되는 메모리 쪽 참조는 여기서만 검사된다.
+run "memory_budget" "$PY" gates/memory_budget.py --skills-dir "$SKILLS_DIR"
 run "cron_lint"     "$PY" gates/cron_lint.py
 run "runtime_check" "$PY" gates/runtime_check.py
 run "docs_lint"     "$PY" gates/docs_lint.py

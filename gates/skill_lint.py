@@ -417,6 +417,13 @@ def main() -> int:
     # 판정은 '아카이브 디렉터리에 그 이름이 있는가'로만 한다 — 아카이브 목록이 곧 허용 집합이라
     # 오탐이 구조적으로 불가능하다. 하이픈 개수 같은 휴리스틱을 넣으면 두 단어짜리 스킬을 놓친다
     # (실제로 retired-security-skill 이 그렇게 빠져 테스트가 실패했다).
+    #
+    # 등급은 **오류**다(2026-12-06 정정). 경고로 두었더니 큐레이터가 시간 기반으로 스킬 35개를
+    # 자동 아카이브한 뒤 6건이 적발됐는데도 일일 크론이 exit 0(경고만)이라 침묵했고, 나흘 동안
+    # 메모리가 지시하는 스킬 6개가 열리지 않는 상태가 지나갔다. 이름 참조가 끊기는 것은
+    # "다음 에이전트가 빈손으로 돌아오는" 구조적 손실이고, 그것도 자동화가 스스로 만든 손실이다 —
+    # 사람이 고칠 때까지 초록이면 안 된다. 고침은 복구(`hermes curator restore <name>`) 또는
+    # 그 문장을 산문으로 바꾸는 것 둘 중 하나이고, 둘 다 저장소가 아니라 설치본을 고치는 일이다.
     if not args.include_archive:
         # 판정 기준은 '길이'가 아니라 **그 자리에서 스킬을 부르는 형태인가**다.
         # 이름 길이만 보고 3자까지 넓히면 `github`(org 계정·토픽), `pdf`(일반명사),
@@ -447,8 +454,9 @@ def main() -> int:
                         continue      # `\`github\` org account` — 조직 이름
                     if not (BEFORE_CUE.search(before) or AFTER_CUE.search(after)):
                         continue
-                    findings.append(dict(sev="W", id="SKL004", file=rel,
-                                         msg=f"아카이브된 스킬을 참조: {cand} (L{lineno})"))
+                    findings.append(dict(sev="E", id="SKL004", file=rel,
+                                         msg=f"아카이브된 스킬을 참조: {cand} (L{lineno}) — "
+                                             f"`hermes curator restore {cand}` 또는 이 문장을 산문으로 바꿔라"))
 
     # SKL024 다른 스킬 디렉터리를 **상대경로로** 지시했을 때, 그 표기가 실제로 열리는 경로인지 본다.
     # 두 경우 모두 결함이다:

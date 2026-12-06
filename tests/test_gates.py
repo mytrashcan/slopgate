@@ -234,6 +234,43 @@ def test_memory_budget(tmp: str) -> None:
     code4, out4 = run_gate("memory_budget.py", ["--memories-dir", d4])
     check("파일 없으면 오류", code4 == 1 and "MEM001" in out4, out4[:300])
 
+    # MEM005 — 메모리가 이름으로 지시하는 스킬이 아카이브에 있으면 실패.
+    # 큐레이터가 시간 기반으로 스킬을 옮기면 메모리는 그대로 남고 skill_view 만 실패한다.
+    # 메모리는 매 턴 주입되므로 지시는 계속 나가고 따르는 에이전트는 빈손으로 돌아온다.
+    d5 = os.path.join(tmp, "mem-ref")
+    sk = os.path.join(d5, "skills")
+    write(os.path.join(sk, "live-skill-name", "SKILL.md"),
+          "---\nname: live-skill-name\ndescription: Use when live.\n---\n")
+    write(os.path.join(sk, ".archive", "retired-skill-name", "SKILL.md"),
+          "---\nname: retired-skill-name\ndescription: old\n---\n")
+    write(os.path.join(d5, "USER.md"), "ok")
+    write(os.path.join(d5, "MEMORY.md"),
+          "기법은 retired-skill-name 스킬 참조.\n"
+          "활성은 live-skill-name 스킬 참조.\n"
+          "위치는 .archive/retired-skill-name 스킬 (경로를 밝혔으므로 결함 아님).\n"
+          "도메인 github.com/mytrashcan/retired-skill-name (일반 텍스트).\n")
+    code5, out5 = run_gate("memory_budget.py",
+                           ["--memories-dir", d5, "--skills-dir", sk,
+                            "--memory-limit", "10000", "--user-limit", "10000"])
+    check("MEM005: 아카이브된 스킬을 이름으로 지시하면 오류",
+          code5 == 1 and "MEM005" in out5 and "retired-skill-name" in out5, out5[:400])
+    check("MEM005: 활성 스킬 참조는 통과", out5.count("MEM005") == 1, out5[:400])
+    check("MEM005: `.archive/` 로 위치를 밝힌 줄은 통과",
+          ".archive/retired-skill-name 스킬 (경로" not in out5 or out5.count("MEM005") == 1, out5[:400])
+
+    code5b, out5b = run_gate("memory_budget.py",
+                             ["--memories-dir", d5,
+                              "--skills-dir", os.path.join(tmp, "no-such-skills"),
+                              "--memory-limit", "10000", "--user-limit", "10000"])
+    check("MEM005: --skills-dir 경로가 없으면 exit 2(0건 통과로 보고하지 않음)",
+          code5b == 2 and "MEM005" in out5b, out5b[:300])
+
+    # 스킬 디렉터리를 주지 않으면 참조 검사는 꺼진다 — 픽스처만 쓰는 테스트/CI 가
+    # 실제 설치본을 조용히 검사하지 않게 하려는 것.
+    code5c, out5c = run_gate("memory_budget.py",
+                             ["--memories-dir", d5, "--memory-limit", "10000", "--user-limit", "10000"])
+    check("MEM005: --skills-dir 없으면 참조 검사를 끈다", "MEM005" not in out5c, out5c[:300])
+
 
 # ------------------------------------------------------------------ cron_lint
 def test_cron_lint(tmp: str) -> None:
@@ -545,9 +582,12 @@ def test_skill_lint_archived_refs(tmp: str) -> None:
           "---\nname: clean\ndescription: Use when testing.\n---\nNo references.\n")
 
     code, out = run_gate("skill_lint.py", ["--skills-dir", root])
-    check("아카이브된 스킬 이름을 부르면 경고", "SKL004 live/SKILL.md" in out, out[:500])
+    check("아카이브된 스킬 이름을 부르면 SKL004", "SKL004 live/SKILL.md" in out, out[:500])
     check("활성 스킬은 참조 위반 아님", "SKL004 clean" not in out, out[:500])
-    check("SKL004 는 경고라 exit 0", code == 0, f"exit={code}")
+    # 등급은 오류다 — 경고로 두었더니 자동 아카이브가 만든 깨진 참조 6건이 일일 크론의
+    # 침묵 속에 나흘을 지나갔다. 이름 참조가 끊기면 다음 에이전트가 빈손으로 돌아온다.
+    check("SKL004 는 오류라 exit 1", code == 1, f"exit={code}")
+    check("SKL004 메시지가 고치는 명령을 준다", "curator restore" in out, out[:500])
 
     # --include-archive 로 전체를 검사하면 교차검사는 하지 않는다(아카이브된 것끼리 참조가 정상)
     code2, out2 = run_gate("skill_lint.py", ["--skills-dir", root, "--include-archive"])

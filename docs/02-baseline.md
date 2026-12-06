@@ -3,6 +3,33 @@
 대상: `~/.hermes` (macOS, macOS 27.2.1)
 측정: 이 저장소의 게이트 3개 + 몇 개의 `find`/`wc`.
 
+## 2026-12-06 갱신 — 큐레이터 자동 아카이브가 참조를 끊었다
+
+큐레이터가 7일 주기로 자동 실행되며 **시간 기반(14일 stale / 30일 archive)** 으로 35개를
+`.archive/`로 옮겼다(2026-12-02 18:29). 그중 6개를 코어 메모리(`MEMORY.md`·`USER.md`)가
+이름으로 지시하고 있었고, 스킬 본문 참조 6건도 같이 끊겼다. `skill_view`는 `not found`를
+돌려줬지만 게이트는 **경고**였고 일일 크론은 오류만 알리므로 **나흘 동안 침묵**했다.
+
+| 항목 | 값 |
+|---|---|
+| 큐레이터 자동 아카이브 | 3 stale · 35 archived · 2 reactivated (LLM 통합은 꺼짐) |
+| 코어 메모리가 지시하던 아카이브 스킬 | 6건 (MEMORY 5 + USER 1) |
+| 끊긴 스킬 본문 참조 | 6건 (`requesting-code-review`×2, `a2a-inter-agent-operations`, `docx`, `pcie-dma-firmware`, `test-driven-development`) |
+| 복구 | 위 9개 전부 `hermes curator restore` — 6건은 메모리 참조, 3건은 본문 참조 |
+| 재발 방지 | 메모리 참조 12개 `curator pin` (created_by=agent분. 번들·hub는 pin 거부) |
+| 게이트 변경 | SKL004 W→E, **MEM005 신설**(메모리→아카이브 스킬 참조) |
+| 복구 후 측정 | 활성 308개 · 인덱스 28,018자 · 오류 0 · 경고 175 (측정 시점) |
+| 자체 테스트 | 144/144 (MEM005 케이스 5개 + SKL004 등급 케이스 2개 추가) |
+
+측정 직후 **다른 세션이 `web-development/dcinside-gallery-automation` 을 새로 만들었고** 그 본문이
+`references/dcinside-turnstile-internals.md` 를 지시하는데 파일이 없다(SKL003 오류 1건). 이 변경과
+무관한 진행 중 작업이라 손대지 않았다 — 게이트가 오류로 잡았으므로 그 세션이 마무리하면 사라진다.
+이처럼 **실행 요약의 오류 수는 설치본 상태 전체를 반영**하므로, 이 문서의 수치와 다를 수 있다.
+
+`~/.hermes/config.yaml`의 `curator.prune_builtins: true`가 켜져 있어 번들 스킬(`docx`·
+`test-driven-development`)도 전이 대상이 됐다. 이 설정을 끄면 번들분은 제외되지만,
+agent-created 스킬은 여전히 자동 아카이브되므로 **pin이 실질적인 방어**다.
+
 ## 요약
 
 | 항목 | 값 | 게이트 | 판정 |
