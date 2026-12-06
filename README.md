@@ -74,6 +74,9 @@ bash gates/run_all.sh                    # 전체 (~/.hermes 위생)
 bash gates/run_all.sh --self-test        # 게이트 자체 테스트 포함
 bash gates/run_all.sh --repos ~/Documents/contest-mcp   # 날짜 폭탄 포함
 python3 gates/skill_lint.py              # 개별
+python3 scripts/metrics_report.py --days 30              # 지표 6종 (검증토큰·적발·재작업·리뷰)
+python3 scripts/metrics_report.py --days 30 --skip-github # 오프라인(토큰·재작업만)
+python3 tests/test_metrics.py            # 측정 도구 자체 테스트
 ```
 
 기본 대상은 `~/.hermes`다. 다른 경로를 검사하려면 `--skills-dir`, `--memories-dir`, `--jobs`를 준다.
