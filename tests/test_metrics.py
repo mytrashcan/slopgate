@@ -40,21 +40,25 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 def test_review_grounding() -> None:
     print("metrics_report (리뷰 관측 판정)")
-    # 실측 표본 3종 — 전부 '증거를 본 리뷰'다. 원문 표기만 인정하면 2·3번을 놓친다.
-    literal = "EVIDENCE|mytrashcan/sweeper-testbed#1|head=f2df5c1|ci=none|fail=0|files=2"
-    reformatted = "#32 head b15c466 · CI 6/6 · files 18 (+583/−97)\n\nReviewed in a detached worktree..."
-    prose = "Reviewed at head `9c758e3` against base `feat/offset-review-table` (`26cd172`)"
+    # 실측 표본 4종 — 전부 '증거를 본 리뷰'다. 한 형태만 인정하면 나머지를 '근거 없음'으로 오독한다.
+    samples = {
+        "원문": "EVIDENCE|mytrashcan/sweeper-testbed#1|head=f2df5c1|ci=none|fail=0|files=2",
+        "재포맷": "#32 head b15c466 · CI 6/6 · files 18 (+583/−97)\n\nReviewed in a detached worktree...",
+        "산문": "Reviewed at head `9c758e3` against base `feat/offset-review-table` (`26cd172`)",
+        # nara #185 실제 본문 — SHA 도 EVIDENCE 도 없지만 실행 결과를 댄다. 이걸 0으로 세면
+        # '옳은 행동을 거부'하는 판정이 된다.
+        "실행결과": "CI 그린(7/7). `vitest run --coverage` 163 테스트 통과, branch 81.02%.",
+    }
+    for label, body in samples.items():
+        sig = mr.evidence_signals(body)
+        check(f"{label} 표기를 근거로 센다", any(sig.values()), f"{label}: {sig}")
     vague = "Looks good overall. Ship it."
-    for label, body in (("원문", literal), ("재포맷", reformatted),
-                        ("산문", prose), ("모호", vague)):
-        grounded = bool(mr.SHA_IN_REVIEW.search(body))
-        check(f"{label} 표기를 {'grounded로 센다' if label != '모호' else 'grounded로 세지 않는다'}",
-              grounded == (label != "모호"), body[:60])
-    # 'files 18' 같은 숫자를 SHA로 오인하지 않는지
-    check("7자 미만 hex 는 세지 않는다", not mr.SHA_IN_REVIEW.search("head abc · ci=3"),
-          "abc")
-    check("평범한 단어(deadbeef 아님)는 안 걸린다", not mr.SHA_IN_REVIEW.search("the dead code path"),
-          "dead")
+    check("모호한 리뷰는 근거 없음으로 센다", not any(mr.evidence_signals(vague).values()), vague)
+    # 신호별로 실제로 갈리는지 — 하나의 거대 정규식이면 이 구분이 사라진다
+    check("실행결과 표본은 sha 없이도 통과", not mr.evidence_signals(samples["실행결과"])["sha"]
+          and mr.evidence_signals(samples["실행결과"])["ci"], str(mr.evidence_signals(samples["실행결과"])))
+    check("파일 경로 신호", mr.evidence_signals("`apps/api/pyproject.toml`만 수정")["path"], "")
+    check("짧은 hex 는 SHA 로 세지 않는다", not mr.evidence_signals("head abc")["sha"], "abc")
 
 
 def test_noise_filter() -> None:

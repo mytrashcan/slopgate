@@ -199,13 +199,31 @@ def rework_rate(days: int) -> dict:
 
 
 # ---------------------------------------------------------------- 4. 리뷰 관측 (배선 vs 관측)
-# 리뷰가 증거를 인용하는 형태는 **하나가 아니다**. 실측 표본:
-#   `EVIDENCE|mytrashcan/sweeper-testbed#1|head=f2df5c1|ci=none|...`      ← 원문 그대로
-#   `#32 head b15c466 · CI 6/6 · files 18 (+583/−97)`                      ← 재포맷
-#   `Reviewed at head `9c758e3` against base ...`                          ← 산문에 head SHA
-# 원문 표기만 찾으면 인용률이 0%로 나온다(실제로 그렇게 나왔다 — 게이트가 옳은 행동을 거부한 형태).
-# 판정은 **특정 head에 결속됐다는 사실**로 한다: 리뷰 본문에 7~40자 hex SHA 가 있으면 인용으로 센다.
-SHA_IN_REVIEW = re.compile(r"\b[0-9a-f]{7,40}\b")
+# 리뷰가 증거를 대는 형태는 **하나가 아니다**. 실측 표본(2026-12-06):
+#   `EVIDENCE|mytrashcan/sweeper-testbed#1|head=f2df5c1|ci=none|...`   ← 게이트 원문 그대로
+#   `#32 head b15c466 · CI 6/6 · files 18 (+583/−97)`                   ← 재포맷
+#   `Reviewed at head \`9c758e3\` against base ...`                      ← 산문에 head SHA
+#   `CI 그린(7/7) ... \`vitest run --coverage\` 163 테스트 통과, branch 81.02%`  ← 실행 결과
+# SHA만 세면 **마지막 형태를 놓친다**(실제로 nara의 #181~#186이 그렇게 0으로 집계됐다 —
+# 그 리뷰들은 SHA 대신 실행한 명령과 결과 수치를 댔고, 오히려 더 강한 근거였다).
+# 그래서 '근거'를 다섯 신호의 합집합으로 정의한다. 어느 하나도 '결함 0건'을 뜻하지 않으므로
+# 이름을 `grounded`(특정 산출물에 결속)로 두고, '품질 점수'로 읽지 않는다.
+SHA_SIGNAL = re.compile(r"\b[0-9a-f]{7,40}\b")
+PATH_SIGNAL = re.compile(r"`[^`\s]*\.(?:toml|lock|py|ts|tsx|js|json|yml|yaml|md|go|rs|java|kt)`")
+CMD_SIGNAL = re.compile(r"`[^`\s]*\b(?:pytest|vitest|npm|pnpm|yarn|gradlew|mvn|cargo|go test|jest|ruff|eslint)\b[^`]*`")
+CI_SIGNAL = re.compile(r"\bCI\b[^.\n]{0,25}(?:그린|green|통과|pass|\d+\s*/\s*\d+)", re.I)
+COUNT_SIGNAL = re.compile(r"\d+\s*(?:테스트|tests?)\b[^.\n]{0,20}(?:통과|pass)", re.I)
+
+
+def evidence_signals(body: str) -> dict:
+    """리뷰 본문에서 '검증 근거'의 종류를 센다. 하나라도 있으면 검증 산출물을 본 리뷰다."""
+    return dict(
+        sha=bool(SHA_SIGNAL.search(body)),
+        path=bool(PATH_SIGNAL.search(body)),
+        command=bool(CMD_SIGNAL.search(body)),
+        ci=bool(CI_SIGNAL.search(body)),
+        test_count=bool(COUNT_SIGNAL.search(body)),
+    )
 
 
 def review_observation(days: int) -> dict:
@@ -218,6 +236,7 @@ def review_observation(days: int) -> dict:
     repos = local_repos()
     since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     per_repo, missing = [], []
+    signal_totals: dict[str, int] = {}
     for repo in repos:
         code, ns = sh(["gh", "repo", "view", "--json", "nameWithOwner",
                        "--jq", ".nameWithOwner"], cwd=repo)
@@ -244,8 +263,11 @@ def review_observation(days: int) -> dict:
             reviewed += 1
             if "EVIDENCE|" in js:
                 literal += 1
-            if SHA_IN_REVIEW.search(js):
+            sig = evidence_signals(js)
+            if any(sig.values()):
                 grounded += 1
+            for k, v in sig.items():
+                signal_totals[k] = signal_totals.get(k, 0) + int(v)
         if prs:
             per_repo.append(dict(repo=repo.name, merged_prs=len(prs),
                                  hermes_reviews=reviewed, evidence_literal=literal,
@@ -259,8 +281,10 @@ def review_observation(days: int) -> dict:
                 evidence_literal=total_lit, evidence_grounded=total_gnd,
                 literal_rate=(total_lit / total_rev) if total_rev else None,
                 grounded_rate=(total_gnd / total_rev) if total_rev else None,
+                signal_counts=dict(sorted(signal_totals.items())),
                 per_repo=per_repo, skipped=missing,
-                note="grounded = 리뷰 본문에 head SHA(7~40 hex)가 있어 특정 커밋에 결속된 비율. "
+                note="grounded = 검증 근거(SHA·파일경로·실행명령·CI결과·테스트수) 중 하나라도 본문에 있는 비율. "
+                     "literal = 게이트 EVIDENCE 원문 그대로. 어느 쪽도 '결함 0건'을 뜻하지 않는다. "
                      "결함 분류(리뷰가 잡은 결함 vs 게이트가 잡은 결함)는 판단이 필요해 자동화하지 않았다.")
 
 
@@ -359,6 +383,8 @@ def main() -> int:
         print(f"- 머지 PR {rv['merged_prs']} · Hermes 리뷰 {rv['hermes_reviews']}")
         print(f"  - 특정 head 에 결속(grounded): {rv['evidence_grounded']} → {pct(rv['grounded_rate'])}")
         print(f"  - `EVIDENCE|` 원문 그대로: {rv['evidence_literal']} → {pct(rv['literal_rate'])}")
+        if rv.get("signal_counts"):
+            print("  - 근거 종류별: " + ", ".join(f"{k}={v}" for k, v in rv["signal_counts"].items()))
         for x in rv["per_repo"]:
             if x["hermes_reviews"]:
                 print(f"  - {x['repo']:<24} 리뷰 {x['hermes_reviews']:>3} · grounded "
