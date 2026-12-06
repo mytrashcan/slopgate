@@ -85,9 +85,17 @@ def test_missing_data_is_not_zero() -> None:
 def test_repo_discovery() -> None:
     print("metrics_report (로컬 레포 탐색)")
     repos = mr.local_repos()
-    check("Documents 에서 GitHub 레포를 찾는다", len(repos) > 0, str(len(repos)))
-    check("slopgate 자신은 포함된다", any(r.name == "slopgate" for r in repos),
-          str([r.name for r in repos][:5]))
+    # `~/Documents` 가 없는 CI 러너에서는 빈 목록이 정답이다 — 크래시하면 안 되고,
+    # 빈 목록은 '대상 없음'이므로 재작업률은 '측정 불가'로 보고된다(0으로 보고하지 않는다).
+    if (mr.HOME / "Documents").is_dir():
+        check("Documents 에서 GitHub 레포를 찾는다", len(repos) > 0, str(len(repos)))
+        check("slopgate 자신은 포함된다", any(r.name == "slopgate" for r in repos),
+              str([r.name for r in repos][:5]))
+    else:
+        check("Documents 가 없으면 크래시 없이 빈 목록", repos == [], str(repos))
+        got = mr.rework_rate(30)
+        check("모집단이 없으면 재작업률은 '측정 불가'(0이 아니다)",
+              got["status"] == "측정 불가", str(got)[:200])
 
 
 def main() -> int:

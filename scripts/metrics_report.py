@@ -125,9 +125,16 @@ def gate_history(days: int) -> dict:
 
 # ---------------------------------------------------------------- 3. 재작업률
 def local_repos() -> list[Path]:
-    """GitHub 원격이 있고 git 이력이 있는 로컬 레포."""
+    """GitHub 원격이 있고 git 이력이 있는 로컬 레포.
+
+    `~/Documents` 가 없는 환경(CI 러너)에서 **빈 목록**을 돌려준다 — 크래시가 아니라 '대상 없음'이다.
+    그 구분은 호출자가 `status='측정 불가'` 로 처리한다(0으로 보고하지 않는다).
+    """
     out = []
-    for d in sorted((HOME / "Documents").iterdir()):
+    root = HOME / "Documents"
+    if not root.is_dir():
+        return out
+    for d in sorted(root.iterdir()):
         if not (d / ".git").exists():
             continue
         code, remote = sh(["git", "remote", "-v"], cwd=d)
