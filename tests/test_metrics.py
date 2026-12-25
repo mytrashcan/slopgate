@@ -97,6 +97,8 @@ def test_window_mismatch_guard() -> None:
     check("7회부터 비교한다", "비교 불가" not in msg7 and "게이트 오류 3건" in msg7, msg7[:120])
     check("비교 시 두 수치를 모두 인용한다",
           "3건" in msg7 and "10건" in msg7, msg7[:120])
+    check("비교 메시지가 '같은 축이 아니다'를 경고한다(창이 같아도 개념이 다르다)",
+          "같은 축이 아니다" in msg7, msg7[:200])
 
 
 def test_noise_filter() -> None:
@@ -123,6 +125,37 @@ def test_missing_data_is_not_zero() -> None:
     check("이력이 없으면 runs 를 0으로 단정하지 않는다", "runs" not in got, str(got)[:200])
 
 
+def test_history_counts_marker() -> None:
+    """`counts_exact` 표식이 없는 기록은 과소집계일 수 있다 → 숫자만 인용하지 않게 표시한다."""
+    print("metrics_report (이력 집계 정확도 표식)")
+    import json as _json
+    import tempfile as _tf
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).date().isoformat()
+    recs = [
+        # 캡 이전 기록 — SKL010 174건이 6건으로 포화돼 있던 형태
+        dict(date=today, exit_code=0, errors_by_id={}, warnings_by_id={"SKL010": 6}),
+        # 실건수 기록
+        dict(date=today, exit_code=0, errors_by_id={"SKL003": 1},
+             warnings_by_id={"SKL010": 174}, totals={"errors": 1, "warnings": 174},
+             mismatch={}, counts_exact=True),
+    ]
+    with _tf.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as fh:
+        fh.write("\n".join(_json.dumps(r, ensure_ascii=False) for r in recs) + "\n")
+        path = fh.name
+    orig = mr.HISTORY
+    setattr(mr, "HISTORY", __import__("pathlib").Path(path))
+    try:
+        got = mr.gate_history(30)
+    finally:
+        setattr(mr, "HISTORY", orig)
+        os.unlink(path)
+    check("실행 2회를 센다", got["runs"] == 2, str(got)[:200])
+    check("실건수 기록 1회 · 캡 이전 기록 1회를 구분", (got["exact_runs"], got["capped_runs"]) == (1, 1),
+          str(got)[:200])
+    check("캡 이전 기록이 있으면 note 가 그 사실을 말한다", "과소집계" in got["note"], got["note"])
+
+
 def test_repo_discovery() -> None:
     print("metrics_report (로컬 레포 탐색)")
     repos = mr.local_repos()
@@ -145,6 +178,7 @@ def main() -> int:
     test_window_mismatch_guard()
     test_noise_filter()
     test_missing_data_is_not_zero()
+    test_history_counts_marker()
     test_repo_discovery()
     print()
     if _failures:

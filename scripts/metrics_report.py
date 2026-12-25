@@ -106,6 +106,11 @@ def gate_history(days: int) -> dict:
                     fixable_retroactively=False)
     cut = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     errs, warns, runs = defaultdict(int), defaultdict(int), 0
+    # `counts_exact` 표식이 없는 기록은 2026-12-26 이전 기록이다 — 그때 집계는 출력 줄을 그대로
+    # 세서 `…외 N건`으로 접힌 SKL010(174건)을 6건(포화값)으로, `MEMORY.md:`를 MEM 프리픽스로 잡아
+    # MEM004를 2배로 남겼다. 다발 ID가 없는 날은 값이 같지만, 다발 ID가 있는 날은 과소집계다 →
+    # 숫자를 그대로 인용하기 전에 `capped_runs`를 같이 읽어야 한다.
+    exact_runs = capped_runs = mismatched_runs = 0
     for line in HISTORY.read_text(encoding="utf-8").splitlines():
         try:
             rec = json.loads(line)
@@ -114,13 +119,21 @@ def gate_history(days: int) -> dict:
         if rec.get("date", "") < cut:
             continue
         runs += 1
+        if rec.get("counts_exact"):
+            exact_runs += 1
+        else:
+            capped_runs += 1
+        if rec.get("mismatch"):
+            mismatched_runs += 1
         for k, v in (rec.get("errors_by_id") or {}).items():
             errs[k] += v
         for k, v in (rec.get("warnings_by_id") or {}).items():
             warns[k] += v
-    return dict(status="측정", days=days, runs=runs,
+    return dict(status="측정", days=days, runs=runs, exact_runs=exact_runs,
+                capped_runs=capped_runs, mismatched_runs=mismatched_runs,
                 errors_by_id=dict(sorted(errs.items())), warnings_by_id=dict(sorted(warns.items())),
-                note="적발→수정률은 다음 회차에 사라진 항목 수로 근사한다(위반이 실제로 고쳐졌는지).")
+                note="적발→수정률은 다음 회차에 사라진 항목 수로 근사한다(위반이 실제로 고쳐졌는지). "
+                     "capped_runs>0이면 그 기록은 다발 ID가 과소집계(포화)일 수 있다.")
 
 
 # ---------------------------------------------------------------- 3. 재작업률
@@ -352,7 +365,10 @@ def compare_findings(gate_runs: int, gate_errors: int, review_findings: int) -> 
                 f"7회 이상 쌓여야 리뷰(개월 단위 집계)와 같은 기간이 된다. "
                 f"지금 게이트 오류 {gate_errors}건 vs 리뷰 {review_findings}건을 비교하면 "
                 f"'게이트가 못 잡는다'는 잘못된 결론이 나온다 — 창이 다르다.")
-    return f"같은 기간 비교: 게이트 오류 {gate_errors}건 vs 리뷰 {review_findings}건"
+    return (f"같은 기간 비교: 게이트 오류 {gate_errors}건 vs 리뷰 {review_findings}건 — "
+            f"단, 게이트 오류는 **Hermes 위생 게이트**(SKL/MEM/CRN/RT) 실패이고 리뷰 결함은 "
+            f"**코드 결함**이라 같은 축이 아니다. 조건 ② 판정에는 프로젝트 CI 게이트가 막은 "
+            f"코드 결함 수가 필요하다(아직 미집계).")
 
 
 # ---------------------------------------------------------------- 5·6. 참조 값
@@ -418,7 +434,12 @@ def main() -> int:
     print("\n## 2. 게이트 적발")
     g = rep["gate_history"]
     if g["status"] == "측정":
-        print(f"- 최근 {args.days}일 실행 {g['runs']}회")
+        print(f"- 최근 {args.days}일 실행 {g['runs']}회 "
+              f"(실건수 기록 {g['exact_runs']}회 · 캡 이전 기록 {g['capped_runs']}회)")
+        if g["capped_runs"]:
+            print("  - 캡 이전 기록은 다발 ID(SKL010 등)가 **과소집계일 수 있다** — 실제 건수는 게이트 출력으로 대조.")
+        if g.get("mismatched_runs"):
+            print(f"  - 총계 불일치 기록 {g['mismatched_runs']}회 — ID별 합과 게이트 요약의 총계가 다르다.")
         if g["errors_by_id"]:
             print(f"  - 오류: {', '.join(f'{k}×{n}' for k, n in g['errors_by_id'].items())}")
         if g["warnings_by_id"]:

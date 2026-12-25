@@ -915,6 +915,60 @@ def test_skill_lint_cross_ref(tmp: str) -> None:
     check("카테고리 포함 실제 경로는 통과", "SKL024" not in out5, out5[:500])
 
 
+def test_history_summary(tmp: str) -> None:
+    """게이트 출력 → 이력 집계. **출력된 줄 수가 아니라 실제 건수**를 복원하는지 본다.
+
+    실측 사고: 같은 ID를 5줄 + `…외 N건`으로 접는 출력을 그대로 세어 SKL010 174건이 6건(포화)으로
+    기록됐고, 토큰 프리픽스(`MEM`)로 거르면 `MEMORY.md:`도 매칭돼 MEM004가 2배가 됐다.
+    """
+    print("gate_history (출력 → 실제 건수)")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "gate_history", os.path.join(ROOT, "scripts", "gate_history.py"))
+    assert spec and spec.loader, "gate_history.py 로드 실패"
+    gh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gh)
+
+    # (1) 접힌 경고 — 5줄 + `…외 169건` = 174건, 요약 줄의 경고 174와 일치 → mismatch 없음
+    folded = "\n".join([f"[W] SKL010 s{i}/SKILL.md: description 249자 (권고 120자 이하)" for i in range(5)]
+                       + ["[W] SKL010 …외 169건 (전체 목록은 --json)",
+                          "스킬 304개 · 인덱스 1자 · 오류 0 · 경고 174 · 파서 yaml"])
+    r = gh.summarize(folded)
+    check("접힌 경고의 실제 건수 복원(5 + 169 = 174)", r["warnings_by_id"].get("SKL010") == 174,
+          str(r["warnings_by_id"]))
+    check("출력된 줄은 5줄 (사람이 본 것만)", len(r["warnings"]) == 5, str(len(r["warnings"])))
+    check("총계와 일치하면 mismatch 없음", r["mismatch"] == {}, str(r["mismatch"]))
+
+    # (2) 파일명 `MEMORY.md:`가 MEM 프리픽스로 잡혀 2배가 되던 버그 — [W] <ID> 줄만 센다
+    mem = "\n".join(["[W] MEM003 MEMORY.md: 18846/20000자 (94%) · 항목 64개",
+                     "[W] MEM004 MEMORY.md: 539자 항목 — 스킬/참조로 이관 후보: 예시",
+                     "오류 0 · 경고 2"])
+    r = gh.summarize(mem)
+    check("MEMORY.md 는 MEM003/MEM004 를 2배로 만들지 않는다",
+          r["warnings_by_id"] == {"MEM003": 1, "MEM004": 1}, str(r["warnings_by_id"]))
+
+    # (3) ID별 합과 게이트 요약 총계가 어긋나면 조용히 넘기지 않고 mismatch 로 드러낸다
+    bad = "\n".join(["[W] CRN010 a: 후보 게이트 없이 주기마다 모델", "오류 0 · 경고 9"])
+    r = gh.summarize(bad)
+    check("불일치는 mismatch 로 보고(과소집계가 0건처럼 보이지 않게)",
+          r["mismatch"].get("warnings", {}).get("total") == 9, str(r["mismatch"]))
+
+    # (4) 오류는 접지 않는다 — 6줄이면 6건. `…외` 줄이 [E] 로 오면 그 건수도 더한다
+    errs = "\n".join([f"[E] SKL003 s{i}/SKILL.md: 참조 파일 없음" for i in range(6)]
+                     + ["[E] SKL003 …외 4건", "스킬 1개 · 오류 10 · 경고 0"])
+    r = gh.summarize(errs)
+    check("오류 6 + 4 = 10건", r["errors_by_id"].get("SKL003") == 10, str(r["errors_by_id"]))
+    check("오류 줄은 6줄 그대로 남는다(접힘 줄은 세는 데만 쓰고 목록에는 넣지 않는다)",
+          len(r["errors"]) == 6, str(len(r["errors"])))
+
+    # (5) ID 형식이 아닌 [E] 줄(run_all 경로 오류)은 예외 처리 — 크래시도, 총계 오염도 없어야 한다
+    r = gh.summarize("[E] run_all: --repos 경로가 디렉터리가 아니다: /nope")
+    check("비-ID [E] 줄: 크래시 없이 오류 목록에만", r["errors"] and not r["errors_by_id"],
+          str(r))
+    check("요약 줄이 없으면 총계는 None(0으로 보고하지 않는다)",
+          r["totals"] == {"errors": None, "warnings": None}, str(r["totals"]))
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="slopgate-tests-")
     try:
@@ -929,6 +983,7 @@ def main() -> int:
         test_skill_lint_fence(tmp)
         test_skill_lint_cross_ref(tmp)
         test_split_skill(tmp)
+        test_history_summary(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

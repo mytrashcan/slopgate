@@ -531,13 +531,17 @@ def main() -> int:
         print(json.dumps(dict(summary=summary, findings=findings), ensure_ascii=False, indent=2))
     else:
         # 같은 ID 가 수십 줄 쏟아지면 요약이 묻힌다 → ID 별로 5줄까지 보여주고 나머지는 개수로 접는다.
+        # **접는 건 경고만** — 오류는 전부 출력한다. 오류에도 `…외 N건`을 붙이면 (a) 모든 줄이 이미
+        # 출력된 뒤 N건을 또 세게 돼 이력 집계가 2배가 되고 (b) 읽는 사람은 'N건이 숨었다'고 오독한다.
         seen: dict[str, int] = {}
+        worst: dict[str, str] = {}
         for f in findings:
             seen[f["id"]] = seen.get(f["id"], 0) + 1
+            worst[f["id"]] = "E" if worst.get(f["id"]) == "E" or f["sev"] == "E" else f["sev"]
             if seen[f["id"]] <= 5 or f["sev"] == "E":
                 print(f"[{f['sev']}] {f['id']} {f['file']}: {f['msg']}")
         for fid, n in seen.items():
-            if n > 5:
+            if n > 5 and worst[fid] != "E":
                 print(f"[W] {fid} …외 {n - 5}건 (전체 목록은 --json)")
         print(f"\n스킬 {summary['skills']}개 · 인덱스 {index_chars}자 "
               f"(예산 {args.index_budget}자, 설명 {PROMPT_DESC_LIMIT}자 클립 반영; "
