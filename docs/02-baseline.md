@@ -3,6 +3,18 @@
 대상: `~/.hermes` (macOS, macOS 27.2.1)
 측정: 이 저장소의 게이트 3개 + 몇 개의 `find`/`wc`.
 
+## 2026-12-26 갱신 — 코어 메모리 이관(94% → 80%)
+
+MEMORY.md 18,846자(94%)·MEM004 7건 → **16,019자(80%)·MEM004 0건**. 장문 항목 7건은 원문을
+스킬 `references/`로 옮기고 코어에는 포인터만 남겼다:
+`sweeper`→hermes-sweeper-runbook, `gmail`→cron-management/references/gmail-watchdog.md,
+`ASL 인용 검증`→agent-semantic-layer/references/quote-verification-review.md,
+`모델 라우팅`→hermes-config-management/references/model-routing-audit.md,
+`런타임`→gateway-restart-troubleshooting/references/runtime-structure.md,
+`PR 규칙`→github-review-style, `Cloudflare`→agent-semantic-layer/references/public-deployment.md.
+같은 날 게이트 이력 집계 결함 수정 + SKL011 3건 분할 후: 스킬 304개 · 인덱스 27,653자 ·
+게이트 오류 0 · 경고 175. 재현: `python3 gates/memory_budget.py --skills-dir ~/.hermes/skills`.
+
 ## 2026-12-06 갱신 — 큐레이터 자동 아카이브가 참조를 끊었다
 
 큐레이터가 7일 주기로 자동 실행되며 **시간 기반(14일 stale / 30일 archive)** 으로 35개를
