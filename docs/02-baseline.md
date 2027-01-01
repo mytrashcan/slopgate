@@ -3,6 +3,22 @@
 대상: `~/.hermes` (macOS, macOS 27.2.1)
 측정: 이 저장소의 게이트 3개 + 몇 개의 `find`/`wc`.
 
+## 2027-01-01 갱신 — SKL003 4건 레포 접두 표기, 코어 메모리 85%
+
+12-27부터 SKL003 오류 4건이 떠 있던 것을 정리했다. 내용은 지우지 않고 **표기만** 바꿨다 —
+`contributing-to-rhwp`의 rhwp 레포 파일 3건은 `edwardkim/rhwp:scripts/…`·`edwardkim/rhwp:assets/…`로,
+`troubleshooting-log-maintenance`의 1건은 `kitae1645/troubleshooting-log:templates/case-study.md`로
+레포 접두를 붙였다(스킬이 자기 `scripts/` 디렉터리를 가지면 `scripts/` 예외가 풀리고 `assets/`·
+`templates/`는 원래 스킬-로컬로 본다). MEM004 1건(407자, 크론 승인 게이트)은
+`hermes-sweeper-runbook`의 "Inline suggestion comments" 절을 가리키는 포인터로 축약했다 —
+MEMORY.md 17,282자(86%) → 17,050자(85%) · MEM004 0건.
+같은 날 실측: 스킬 307개 · 인덱스 27,916자 · 정적 게이트 오류 0 · 경고 176 · 자체 테스트 153/153.
+런타임은 RT004 1건(Hermes-sweeper의 12-31 Discord DNS 배달 실패)이 남아 `run_all.sh`는 exit 1 —
+게이트 결함이 아니라 그 시각의 DNS 조회 실패(`nodename nor servname provided`)이고 다음 배달이
+성공하면 필드가 지워진다. SKL011 1건은 신규다: `coding-tool-orchestration` 40,141자(12-26 분할 후
+다시 40,000 돌파). 큐레이터 12-30 실행: archived 5(예측 4 + `knu-academic-requirements`) ·
+reactivated 3 · 깨진 참조 0(SKL004·MEM005 없음).
+
 ## 2026-12-26 갱신 — 코어 메모리 이관(94% → 80%)
 
 MEMORY.md 18,846자(94%)·MEM004 7건 → **16,019자(80%)·MEM004 0건**. 장문 항목 7건은 원문을
