@@ -12,11 +12,13 @@
 `templates/`는 원래 스킬-로컬로 본다). MEM004 1건(407자, 크론 승인 게이트)은
 `hermes-sweeper-runbook`의 "Inline suggestion comments" 절을 가리키는 포인터로 축약했다 —
 MEMORY.md 17,282자(86%) → 17,050자(85%) · MEM004 0건.
-같은 날 실측: 스킬 307개 · 인덱스 27,916자 · 정적 게이트 오류 0 · 경고 176 · 자체 테스트 153/153.
+같은 날 실측: 스킬 307개 · 인덱스 27,916자 · 정적 게이트 오류 0 · skill_lint 경고 175(SKL011 분할 후) · 자체 테스트 153/153.
 런타임은 RT004 1건(Hermes-sweeper의 12-31 Discord DNS 배달 실패)이 남아 `run_all.sh`는 exit 1 —
 게이트 결함이 아니라 그 시각의 DNS 조회 실패(`nodename nor servname provided`)이고 다음 배달이
-성공하면 필드가 지워진다. SKL011 1건은 신규다: `coding-tool-orchestration` 40,141자(12-26 분할 후
-다시 40,000 돌파). 큐레이터 12-30 실행: archived 5(예측 4 + `knu-academic-requirements`) ·
+성공하면 필드가 지워진다. SKL011 1건은 신규였다: `coding-tool-orchestration` 40,141자(12-26 분할 후
+다시 40,000 돌파) — 같은 날 절 3개(Claude Code delegation · Autonomous/Overnight · Batch PR Merge)를
+`references/`로 원문 그대로 이관해 **28,481자 · SKL011 0건**(Linked Files 42개로 갱신).
+큐레이터 12-30 실행: archived 5(예측 4 + `knu-academic-requirements`) ·
 reactivated 3 · 깨진 참조 0(SKL004·MEM005 없음).
 
 ## 2026-12-26 갱신 — 코어 메모리 이관(94% → 80%)
