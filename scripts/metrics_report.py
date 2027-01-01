@@ -380,7 +380,8 @@ def compare_findings(gate_runs: int, gate_errors: int, review_findings: int) -> 
 SEV_PATTERNS = (
     ("P1", re.compile(r"(?i)\b(gitleaks|secret|security|trivy|audit|sast|vuln)\b")),
     ("P2", re.compile(r"(?i)\b(test|tests|verify|build|compile|mypy|typecheck|type.?check|"
-                      r"migration|migrations|compose|exercise|image|container|chart|playback)\b")),
+                      r"migration|migrations|compose|exercise|image|container|chart|playback|"
+                      r"timewarp)\b|시간\s*이동")),
     # lint 계열은 `markdownlint`·`stylelint`처럼 합성어로도 온다 — 끝 경계를 걸지 않는다.
     ("P3", re.compile(r"(?i)\b(lint|eslint|ruff|flake8|prettier|format|markdown|docs?|style)")),
 )

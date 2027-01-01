@@ -169,6 +169,8 @@ def test_ci_job_severity_mapping() -> None:
         "build-and-test (22)": "P2",
         "container-and-chart (ubuntu-24.04-arm)": "P2",
         "p2p-playback (hlsjs, mpegts, 3)": "P2",
+        "시간 이동 (2028년에도 통과하는가)": "P2",
+        "timewarp (2030)": "P2",
         "gitleaks": "P1",
         "secret-scan": "P1",
         "eslint": "P3",
