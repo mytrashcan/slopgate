@@ -368,7 +368,155 @@ def compare_findings(gate_runs: int, gate_errors: int, review_findings: int) -> 
     return (f"같은 기간 비교: 게이트 오류 {gate_errors}건 vs 리뷰 {review_findings}건 — "
             f"단, 게이트 오류는 **Hermes 위생 게이트**(SKL/MEM/CRN/RT) 실패이고 리뷰 결함은 "
             f"**코드 결함**이라 같은 축이 아니다. 조건 ② 판정에는 프로젝트 CI 게이트가 막은 "
-            f"코드 결함 수가 필요하다(아직 미집계).")
+            f"코드 결함 수가 필요하다 — 아래 `compare_gate_vs_review`(CI 게이트 축)로 따로 비교한다.")
+
+
+# ---------------------------------------------------------------- 4c. CI 게이트가 막은 코드 결함
+# 4단계 조건 ②의 **뒤쪽 항**이다. 리뷰 결함은 `[Pn]` 표기로 셀 수 있고(위 함수), 게이트가 막은
+# 결함은 **프로젝트 레포의 PR CI 실패**로 셀 수 있다. 다만 CI에는 심각도 표기가 없으므로
+# **실패한 잡 이름**을 기계적으로 P1/P2/P3에 매핑한다 — 리뷰어가 매기는 [Pn]과 의미가 똑같지
+# 않고, 이 표 자체가 정책이다(바꾸면 수치가 바뀐다). 매핑 순서는 P1 → P3 → P2다(P1이 가장 위,
+# `Verify …, gitleaks`처럼 둘이 섞인 이름은 더 높은 심각도를 택한다).
+SEV_PATTERNS = (
+    ("P1", re.compile(r"(?i)\b(gitleaks|secret|security|trivy|audit|sast|vuln)\b")),
+    ("P2", re.compile(r"(?i)\b(test|tests|verify|build|compile|mypy|typecheck|type.?check|"
+                      r"migration|migrations|compose|exercise|image|container|chart|playback)\b")),
+    # lint 계열은 `markdownlint`·`stylelint`처럼 합성어로도 온다 — 끝 경계를 걸지 않는다.
+    ("P3", re.compile(r"(?i)\b(lint|eslint|ruff|flake8|prettier|format|markdown|docs?|style)")),
+)
+SEV_RANK = {"P1": 0, "P2": 1, "P3": 2}
+# GitHub Actions의 결제/러너 부재 실패는 1~9초에 떨어진다 — 코드 결함이 아니라 인프라다.
+# 이걸 결함으로 세면 게이트가 "많이 잡는다"로 보이는 착시가 생긴다.
+INSTANT_FAIL_SECONDS = 10
+
+
+def job_severity(name: str) -> str | None:
+    """실패한 잡 이름 → P1/P2/P3. 어느 패턴에도 안 걸리면 None(분류 불가는 0건이 아니다)."""
+    for sev, pat in SEV_PATTERNS:
+        if pat.search(name or ""):
+            return sev
+    return None
+
+
+def run_severity(failed_jobs: list[str]) -> str | None:
+    """한 실행에서 실패한 잡들 중 가장 높은 심각도. 하나도 분류되지 않으면 None."""
+    sevs = [s for s in (job_severity(n) for n in failed_jobs) if s]
+    if not sevs:
+        return None
+    return min(sevs, key=lambda s: SEV_RANK[s])
+
+
+def _since(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+
+
+def _iso_secs(a: str, b: str) -> float | None:
+    try:
+        return (datetime.fromisoformat(b.replace("Z", "+00:00"))
+                - datetime.fromisoformat(a.replace("Z", "+00:00"))).total_seconds()
+    except (AttributeError, ValueError):
+        return None
+
+
+def gate_blocked_defects(days: int) -> dict:
+    """프로젝트 레포 PR의 CI 게이트가 **막은** 결함을 심각도별로 센다.
+
+    단위 = 실패한 워크플로 실행 1회(그 PR 커밋을 머지할 수 없게 막은 사건). 한 실행이 여러 잡에서
+    실패하면 가장 높은 심각도 하나로 접는다 — 그래서 이 수치는 결함 건수의 **하한**이고,
+    리뷰의 `[Pn]` 건별 집계와 단위가 완전히 같지는 않다(문서에 명시).
+    봇 PR(주로 dependabot)은 `by_actor.bot`으로 따로 셀 수 있다 — 리뷰가 그 PR들을 보지 않으므로
+    비교에서 빼고도 본다.
+    """
+    repos = local_repos()
+    since = _since(days)
+    per_repo, missing = [], []
+    tot: dict[str, int] = {}
+    bot_tot: dict[str, int] = {}
+    author_tot: dict[str, int] = {}
+    infra = unclassified = 0
+    for repo in repos:
+        code, ns = sh(["gh", "repo", "view", "--json", "nameWithOwner",
+                       "--jq", ".nameWithOwner"], cwd=repo)
+        if code != 0 or not ns:
+            missing.append(repo.name)
+            continue
+        code, out = sh(["gh", "api",
+                        f"repos/{ns}/actions/runs?event=pull_request&created=>={since}&per_page=100",
+                        "--paginate",
+                        "--jq", '.workflow_runs[] | {id, name, conclusion, created_at, updated_at, '
+                                'actor: (.actor.login // "")}'], cwd=repo, timeout=240)
+        if code != 0:
+            missing.append(repo.name)
+            continue
+        runs = []
+        for line in out.splitlines():
+            try:
+                runs.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        failed = [r for r in runs if r.get("conclusion") == "failure"]
+        counts: dict[str, int] = {}
+        r_infra = r_unknown = 0
+        for r in failed:
+            dur = _iso_secs(r.get("created_at", ""), r.get("updated_at", ""))
+            if dur is not None and dur < INSTANT_FAIL_SECONDS:
+                infra += 1
+                r_infra += 1
+                continue
+            c, jout = sh(["gh", "api", f"repos/{ns}/actions/runs/{r['id']}/jobs?per_page=100",
+                          "--jq", '.jobs[] | select(.conclusion=="failure") | .name'],
+                         cwd=repo, timeout=90)
+            if c != 0:
+                missing.append(f"{repo.name}#run{r['id']}")
+                continue
+            bad = [l for l in (jout or "").splitlines() if l.strip()]
+            if not bad:
+                # 실패 잡이 조회되지 않는다 = 러너/워크플로 자체 문제(취소·타임아웃 포함).
+                infra += 1
+                r_infra += 1
+                continue
+            sev = run_severity(bad)
+            if sev is None:
+                unclassified += 1
+                r_unknown += 1
+                continue
+            counts[sev] = counts.get(sev, 0) + 1
+            tot[sev] = tot.get(sev, 0) + 1
+            bucket = bot_tot if (r.get("actor") or "").endswith("[bot]") else author_tot
+            bucket[sev] = bucket.get(sev, 0) + 1
+        per_repo.append(dict(repo=repo.name, failed_runs=len(failed),
+                             by_severity=dict(sorted(counts.items())),
+                             infra=r_infra, unclassified=r_unknown))
+    if not per_repo:
+        return dict(status="측정 불가", days=days, reason="대상 레포 없음 또는 조회 실패",
+                    skipped=missing)
+    total = sum(tot.values())
+    bot_total = sum(bot_tot.values())
+    return dict(status="측정", days=days,
+                by_severity=dict(sorted(tot.items())), total=total,
+                by_actor=dict(bot=dict(sorted(bot_tot.items())), author=dict(sorted(author_tot.items()))),
+                total_excluding_bots=total - bot_total,
+                infra=infra, unclassified=unclassified,
+                per_repo=per_repo, skipped=missing,
+                note="단위 = 실패한 워크플로 실행 1회(실패 잡 중 최고 심각도). 심각도는 잡 이름을 "
+                     "P1(보안)/P3(lint·format)/P2(test·build·verify)로 기계 매핑한 정책값이다. "
+                     "즉시 실패(<10초)·실패 잡 없음은 infra로 빼고, 분류 못 한 잡은 unclassified다"
+                     "(0이 아니라 미집계). 봇 PR(dependabot 등)은 by_actor.bot으로 분리된다.")
+
+
+def compare_gate_vs_review(gate: dict, review: dict) -> str:
+    """4단계 조건 ② — 리뷰가 잡은 결함 < CI 게이트가 막은 결함 (같은 창·같은 레포)."""
+    if gate.get("status") != "측정" or review.get("status") != "측정":
+        return (f"**비교 불가**: 게이트 {gate.get('status')} · 리뷰 {review.get('status')} — "
+                f"한쪽이 측정되지 않으면 조건 ②를 판정하지 않는다.")
+    g, r = gate.get("total", 0), review.get("total", 0)
+    head = (f"같은 기간 비교: 리뷰 결함 {r}건 vs CI 게이트가 막은 결함 {g}건"
+            f"(봇 PR 제외 {gate.get('total_excluding_bots', g)}건)")
+    if g <= r:
+        return (head + f" — 조건 ② **미충족** (게이트가 리뷰보다 많이 막아야 한다). "
+                      f"봇 PR을 빼면 격차가 더 커진다.")
+    return (head + f" — 조건 ② **충족**: 게이트가 리뷰보다 많이 막았다. 단 게이트 단위는 "
+                  f"실패한 실행 1회(하한), 리뷰 단위는 `[Pn]` 표기 1건이라 단위가 같지 않다.")
 
 
 # ---------------------------------------------------------------- 5·6. 참조 값
@@ -409,6 +557,8 @@ def main() -> int:
                else review_observation(args.days),
                review_findings=dict(status="생략", reason="--skip-github") if args.skip_github
                else review_findings(args.days),
+               ci_gate_blocked=dict(status="생략", reason="--skip-github") if args.skip_github
+               else gate_blocked_defects(args.days),
                reference=reference_metrics())
 
     if args.json:
@@ -503,6 +653,25 @@ def main() -> int:
             print(f"  - {compare_findings(g.get('runs', 0), gate_err, rf['total'])}")
     else:
         print(f"- {rf['status']} — {rf.get('reason', '대상 레포 없음')}")
+
+    print("\n## 4c. CI 게이트가 막은 결함 (조건 ② 뒤쪽 항)")
+    gb = rep["ci_gate_blocked"]
+    if gb["status"] == "측정":
+        print(f"- 총 {gb['total']}건 · " + " · ".join(f"{k} {v}" for k, v in gb["by_severity"].items())
+              + f" (봇 PR 제외 {gb['total_excluding_bots']}건 · infra {gb['infra']} · "
+                f"미분류 {gb['unclassified']})")
+        print(f"  - 봇 {sum(gb['by_actor']['bot'].values())}건 · 사람 "
+              f"{sum(gb['by_actor']['author'].values())}건")
+        for x in gb["per_repo"]:
+            if x["failed_runs"]:
+                parts = " ".join(f"{k}={v}" for k, v in x["by_severity"].items())
+                print(f"  - {x['repo']:<24} 실패 실행 {x['failed_runs']:>3} → {parts or '미분류'} "
+                      f"(infra {x['infra']} · 미분류 {x['unclassified']})")
+        if gb["skipped"]:
+            print(f"  - 조회 실패: {', '.join(gb['skipped'][:5])}")
+        print(f"  - {compare_gate_vs_review(gb, rf if rf.get('status') == '측정' else {})}")
+    else:
+        print(f"- {gb['status']} — {gb.get('reason', '대상 레포 없음')}")
 
     print("\n## 5·6. 인덱스 비용 / 오탐률")
     ref = rep["reference"]

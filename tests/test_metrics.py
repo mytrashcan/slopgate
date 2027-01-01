@@ -156,6 +156,67 @@ def test_history_counts_marker() -> None:
     check("캡 이전 기록이 있으면 note 가 그 사실을 말한다", "과소집계" in got["note"], got["note"])
 
 
+def test_ci_job_severity_mapping() -> None:
+    print("metrics_report (CI 게이트 실패 잡 → [Pn] 매핑)")
+    # 실측 잡 이름 표본 — nara·MarketGuard·OpenStreamGrid·contest-mcp에서 그대로 가져왔다.
+    for name, want in {
+        "Verify source, tests, and migrations": "P2",
+        "Exercise exact-SHA production Compose overlay": "P2",
+        "Exercise Compose release stack": "P2",
+        "Build api image": "P2",
+        "verify": "P2",
+        "test (3.13)": "P2",
+        "build-and-test (22)": "P2",
+        "container-and-chart (ubuntu-24.04-arm)": "P2",
+        "p2p-playback (hlsjs, mpegts, 3)": "P2",
+        "gitleaks": "P1",
+        "secret-scan": "P1",
+        "eslint": "P3",
+        "markdownlint": "P3",
+        "format:check": "P3",
+    }.items():
+        check(f"잡 이름 매핑 {name!r} → {want}", mr.job_severity(name) == want, str(mr.job_severity(name)))
+    check("매핑 안 되는 잡은 None(0건이 아니라 미분류)",
+          mr.job_severity("Deploy Pages") is None, str(mr.job_severity("Deploy Pages")))
+    # 여러 잡이 섞여 있으면 **가장 높은** 심각도를 택한다 — 보안 잡이 같이 빨개졌으면 P1이다.
+    check("실패 잡 여러 개 → 최고 심각도(P1 우선)",
+          mr.run_severity(["Verify source, tests, and migrations", "gitleaks"]) == "P1",
+          str(mr.run_severity(["Verify source, tests, and migrations", "gitleaks"])))
+    check("test 와 lint 가 함께 있으면 P2(더 높은 쪽)",
+          mr.run_severity(["eslint", "test (3.13)"]) == "P2",
+          str(mr.run_severity(["eslint", "test (3.13)"])))
+    check("분류 못 한 잡만 있으면 None", mr.run_severity(["Deploy Pages"]) is None,
+          str(mr.run_severity(["Deploy Pages"])))
+
+
+def test_gate_blocked_defects_unavailable() -> None:
+    print("metrics_report (CI 게이트 집계 — 측정 불가 ≠ 0)")
+    orig = mr.local_repos
+    setattr(mr, "local_repos", lambda: [])
+    try:
+        got = mr.gate_blocked_defects(30)
+    finally:
+        setattr(mr, "local_repos", orig)
+    check("대상 레포가 없으면 status='측정 불가'", got["status"] == "측정 불가", str(got)[:200])
+    check("측정 불가일 때 total 을 0으로 단정하지 않는다", "total" not in got, str(got)[:200])
+
+
+def test_compare_gate_vs_review() -> None:
+    print("metrics_report (조건 ② 판정 — 게이트 vs 리뷰)")
+    low = dict(status="측정", total=5, total_excluding_bots=2, by_severity={"P2": 5})
+    high = dict(status="측정", total=80, total_excluding_bots=70, by_severity={"P2": 80})
+    review = dict(status="측정", total=62, by_severity={"P1": 4, "P2": 32, "P3": 26})
+    m = mr.compare_gate_vs_review(low, review)
+    check("게이트가 리뷰보다 적으면 미충족", "미충족" in m, m[:120])
+    check("두 수치를 모두 인용한다", "62건" in m and "5건" in m, m[:160])
+    check("봇 PR 제외 수치도 같이 말한다", "봇 PR 제외 2건" in m, m[:160])
+    m2 = mr.compare_gate_vs_review(high, review)
+    check("게이트가 더 많으면 충족", "충족" in m2 and "미충족" not in m2, m2[:120])
+    check("충족 판정에도 단위 불일치 경고를 붙인다", "단위가 같지 않다" in m2, m2[:200])
+    m3 = mr.compare_gate_vs_review(dict(status="측정 불가"), review)
+    check("한쪽이 측정 불가면 비교 불가", "비교 불가" in m3, m3[:120])
+
+
 def test_repo_discovery() -> None:
     print("metrics_report (로컬 레포 탐색)")
     repos = mr.local_repos()
@@ -179,6 +240,9 @@ def main() -> int:
     test_noise_filter()
     test_missing_data_is_not_zero()
     test_history_counts_marker()
+    test_ci_job_severity_mapping()
+    test_gate_blocked_defects_unavailable()
+    test_compare_gate_vs_review()
     test_repo_discovery()
     print()
     if _failures:
