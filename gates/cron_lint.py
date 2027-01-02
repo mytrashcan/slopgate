@@ -125,6 +125,11 @@ def main() -> int:
         print(f"cron_lint: jobs.json 구조 오류 — jobs 가 배열이 아니다({type(jobs).__name__})",
               file=sys.stderr)
         return 2
+    for index, job_record in enumerate(jobs):
+        if not isinstance(job_record, dict):
+            print(f"cron_lint: jobs.json 구조 오류 — jobs[{index}] 가 객체가 아니다",
+                  file=sys.stderr)
+            return 2
     sdir = Path(os.path.expanduser(args.scripts_dir))
     skroot = Path(os.path.expanduser(args.skills_dir))
 

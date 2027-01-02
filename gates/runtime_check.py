@@ -12,12 +12,13 @@ poteto 강연의 피라미드에서 그건 두 번째 층(정적 분석)이고, 
 사용:
     python3 gates/runtime_check.py [--jobs ~/.hermes/cron/jobs.json] [--json]
 
-종료 코드: 오류가 있으면 1, 없으면 0, 입력 없음 2.
+종료 코드: 오류가 있으면 1, 없으면 0, 입력 없음/형식 오류 2.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -64,6 +65,11 @@ def main() -> int:
         print(f"runtime_check: jobs.json 구조 오류 — jobs 가 배열이 아니다({type(jobs).__name__})",
               file=sys.stderr)
         return 2
+    for index, job_record in enumerate(jobs):
+        if not isinstance(job_record, dict):
+            print(f"runtime_check: jobs.json 구조 오류 — jobs[{index}] 가 객체가 아니다",
+                  file=sys.stderr)
+            return 2
     gate_state = Path(os.path.expanduser(args.gate_state or SWEEPER_STATE))
     now = parse_ts(args.now) if args.now else datetime.now(timezone.utc)
     if now is None:
@@ -72,17 +78,57 @@ def main() -> int:
 
     findings: list[dict] = []
     enabled = 0
-    for j in jobs:
+    for index, j in enumerate(jobs):
         if not j.get("enabled"):
             continue
         enabled += 1
         name = j.get("name") or j.get("id")
         status = j.get("last_status")
-        streak = int(j.get("failure_streak") or 0)
-        err = j.get("last_error")
-        next_run = parse_ts(j.get("next_run_at"))
-        last_run = parse_ts(j.get("last_run_at"))
-        interval = (j.get("schedule") or {}).get("minutes")
+        # 누락된 선택 필드는 허용하지만, 존재하는 실행 기록을 해석하지
+        # 못하면 성공(0)이나 실제 위반(1)이 아니라 검사 불가(2)다.
+        raw_streak = j.get("failure_streak")
+        try:
+            if raw_streak is None or raw_streak == "":
+                streak = 0
+            elif isinstance(raw_streak, (int, str)) and not isinstance(raw_streak, bool):
+                streak = int(raw_streak)
+            else:
+                raise ValueError
+            if streak < 0:
+                raise ValueError
+        except ValueError:
+            print(f"runtime_check: jobs.json 구조 오류 — jobs[{index}].failure_streak 형식 오류",
+                  file=sys.stderr)
+            return 2
+
+        err = str(j.get("last_error") or "")
+        timestamps = {}
+        for field in ("next_run_at", "last_run_at"):
+            raw_ts = j.get(field)
+            parsed = parse_ts(raw_ts) if isinstance(raw_ts, str) else None
+            if raw_ts not in (None, "") and parsed is None:
+                print(f"runtime_check: jobs.json 구조 오류 — jobs[{index}].{field} 형식 오류",
+                      file=sys.stderr)
+                return 2
+            timestamps[field] = parsed
+        next_run = timestamps["next_run_at"]
+        last_run = timestamps["last_run_at"]
+
+        schedule = j.get("schedule")
+        if schedule is not None and not isinstance(schedule, dict):
+            print(f"runtime_check: jobs.json 구조 오류 — jobs[{index}].schedule 형식 오류",
+                  file=sys.stderr)
+            return 2
+        interval = (schedule or {}).get("minutes")
+        if interval is not None and (
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
+            or (isinstance(interval, float) and not math.isfinite(interval))
+            or interval < 0
+        ):
+            print(f"runtime_check: jobs.json 구조 오류 — jobs[{index}].schedule.minutes 형식 오류",
+                  file=sys.stderr)
+            return 2
 
         # RT001 연속 실패: 자동화가 계속 실패하는데 아무도 모른다
         if streak >= 2:
