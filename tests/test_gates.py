@@ -320,6 +320,36 @@ def test_cron_lint(tmp: str) -> None:
     code4, _ = run_gate("cron_lint.py", ["--jobs", os.path.join(tmp, "nope.json")])
     check("jobs.json 없으면 exit 2", code4 == 2, f"exit={code4}")
 
+    # 잘못된 설정은 실제 위반도 정상도 아니다. 값 자체는 로그에 출력하지 않는다.
+    skroot = os.path.join(tmp, "skills")
+    os.makedirs(skroot, exist_ok=True)
+    malformed = (
+        ("prompt", 123), ("prompt", []), ("script", 0),
+        ("monitor_script", True), ("skill", 123), ("skills", "foo"),
+        ("skills", [123]), ("skills", {"foo": True}),
+        ("enabled_toolsets", 123), ("enabled_toolsets", "terminal"),
+        ("enabled_toolsets", [123]),
+    )
+    for key, value in malformed:
+        bad = os.path.join(tmp, "jobs-malformed-fields.json")
+        params = {"enabled_toolsets": [], key: value}
+        write(bad, json.dumps(dict(jobs=[job(**params)])))
+        code_bad, out_bad = run_gate("cron_lint.py", ["--jobs", bad, "--scripts-dir", sdir,
+                                                      "--skills-dir", skroot])
+        check(f"cron_lint: {key}={type(value).__name__} → exit 2",
+              code_bad == 2 and "Traceback" not in out_bad and key in out_bad,
+              f"exit={code_bad} {out_bad[:200]}")
+    allowed = os.path.join(tmp, "jobs-optional-fields.json")
+    write(allowed, json.dumps(dict(jobs=[
+        job(no_agent=True, prompt=None, script=None, monitor_script=None,
+            skill=None, skills=None, enabled_toolsets=[]),
+        job(no_agent=True, prompt="", script="", monitor_script="",
+            skill="", skills=[], enabled_toolsets=[]),
+    ])))
+    code_allowed, out_allowed = run_gate("cron_lint.py", ["--jobs", allowed, "--scripts-dir", sdir,
+                                                          "--skills-dir", skroot])
+    check("cron_lint: 선택 필드 null/빈 문자열/빈 배열 허용", code_allowed == 0, out_allowed[:200])
+
     # --- CRN011 실효 프롬프트: 첨부 스킬 본문도 프롬프트 비용이다
     skroot = os.path.join(tmp, "skills")
     write(os.path.join(skroot, "big", "SKILL.md"), "x" * 45000)

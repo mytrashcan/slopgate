@@ -129,8 +129,23 @@ def main() -> int:
     skroot = Path(os.path.expanduser(args.skills_dir))
 
     errors, warns, enabled = 0, 0, 0
-    for j in jobs:
+    for index, j in enumerate(jobs):
         name = j.get("name") or j.get("id")
+        # 타입이 맞지 않으면 값 검사 자체가 불가능하다. 예를 들어 skills 문자열을
+        # list() 에 넘기면 글자별 스킬로 오인하고 exit 0 을 반환할 수 있다.
+        for key in ("prompt", "script", "monitor_script", "skill"):
+            value = j.get(key)
+            if value is not None and not isinstance(value, str):
+                print(f"cron_lint: jobs[{index}].{key} 형식 오류 — 문자열이 아니다",
+                      file=sys.stderr)
+                return 2
+        for key in ("skills", "enabled_toolsets"):
+            value = j.get(key)
+            if value is not None and (not isinstance(value, list)
+                                      or not all(isinstance(item, str) for item in value)):
+                print(f"cron_lint: jobs[{index}].{key} 형식 오류 — 문자열 배열이 아니다",
+                      file=sys.stderr)
+                return 2
         if j.get("enabled"):
             enabled += 1
         plen = len(j.get("prompt") or "")
