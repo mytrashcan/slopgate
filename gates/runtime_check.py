@@ -12,7 +12,7 @@ poteto 강연의 피라미드에서 그건 두 번째 층(정적 분석)이고, 
 사용:
     python3 gates/runtime_check.py [--jobs ~/.hermes/cron/jobs.json] [--json]
 
-종료 코드: 오류가 있으면 1, 없으면 0, 입력 없음 2.
+종료 코드: 오류가 있으면 1, 없으면 0, 입력 없음/형식 오류 2.
 """
 from __future__ import annotations
 

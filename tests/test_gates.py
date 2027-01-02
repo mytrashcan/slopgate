@@ -576,6 +576,15 @@ def test_runtime_check(tmp: str) -> None:
         ("잘못된 failure_streak", dict(failure_streak="invalid")),
         ("잘못된 schedule", dict(schedule=["interval"])),
         ("잘못된 interval minutes", dict(schedule=dict(kind="interval", minutes="5"))),
+        ("bool failure_streak", dict(failure_streak=True)),
+        ("false failure_streak", dict(failure_streak=False)),
+        ("음수 failure_streak", dict(failure_streak=-1)),
+        ("float failure_streak", dict(failure_streak=2.0)),
+        ("숫자 next_run_at", dict(next_run_at=123)),
+        ("bool interval minutes", dict(schedule=dict(minutes=True))),
+        ("NaN interval minutes", dict(schedule=dict(minutes=float("nan")))),
+        ("Infinity interval minutes", dict(schedule=dict(minutes=float("inf")))),
+        ("음수 interval minutes", dict(schedule=dict(minutes=-5))),
     ):
         code_bad, out_bad = run([job(**override)], iso)
         check(f"runtime_check: {label} → exit 2 (traceback 아님)",
@@ -585,6 +594,14 @@ def test_runtime_check(tmp: str) -> None:
                                           failure_streak=None, schedule=None)], iso)
     check("runtime_check: 선택 기록이 없으면 기존 정상 동작 유지",
           code_missing == 0, out_missing[:200])
+
+    for label, override in (
+        ("빈 failure_streak", dict(failure_streak="")),
+        ("빈 next_run_at", dict(next_run_at="")),
+        ("0 interval minutes", dict(schedule=dict(minutes=0))),
+    ):
+        code_ok, out_ok = run([job(**override)], iso)
+        check(f"runtime_check: {label} → exit 0", code_ok == 0, out_ok[:200])
 
 
 # ---------------------------------------------------------------- skill_lint SKL004
