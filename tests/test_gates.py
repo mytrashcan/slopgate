@@ -560,12 +560,31 @@ def test_runtime_check(tmp: str) -> None:
 
     # 깨진 입력은 '위반'이 아니라 '검사 불가'(exit 2). traceback 이면 호출자가 구분 못 한다.
     for gate in ("cron_lint.py", "runtime_check.py"):
-        for content, label in (("not json{{{", "깨진JSON"), ('{"jobs": {}}', "jobs가dict")):
+        for content, label in (("not json{{{", "깨진JSON"), ('{"jobs": {}}', "jobs가dict"),
+                               ('{"jobs": [null]}', "job이null"),
+                               ('{"jobs": ["invalid"]}', "job이string")):
             bp = os.path.join(tmp, f"bad-{gate}-{label}.json")
             write(bp, content)
             code_b, out_b = run_gate(gate, ["--jobs", bp])
             check(f"{gate}: {label} → exit 2 (traceback 아님)",
                   code_b == 2 and "Traceback" not in out_b, f"exit={code_b} {out_b[:200]}")
+
+    # 기록 자체가 깨졌으면 "정상"도 "위반"도 아닌 검사 불가다.
+    for label, override in (
+        ("잘못된 next_run_at", dict(next_run_at="invalid")),
+        ("잘못된 last_run_at", dict(last_run_at="invalid")),
+        ("잘못된 failure_streak", dict(failure_streak="invalid")),
+        ("잘못된 schedule", dict(schedule=["interval"])),
+        ("잘못된 interval minutes", dict(schedule=dict(kind="interval", minutes="5"))),
+    ):
+        code_bad, out_bad = run([job(**override)], iso)
+        check(f"runtime_check: {label} → exit 2 (traceback 아님)",
+              code_bad == 2 and "Traceback" not in out_bad, f"exit={code_bad} {out_bad[:200]}")
+
+    code_missing, out_missing = run([job(next_run_at=None, last_run_at=None,
+                                          failure_streak=None, schedule=None)], iso)
+    check("runtime_check: 선택 기록이 없으면 기존 정상 동작 유지",
+          code_missing == 0, out_missing[:200])
 
 
 # ---------------------------------------------------------------- skill_lint SKL004
